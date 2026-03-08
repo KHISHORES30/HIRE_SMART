@@ -1,0 +1,29 @@
+{
+  "actionVerbs": [
+    "achieved", "improved", "trained", "resolved", "managed", "created", "resolved", "volunteered",
+    "influenced", "increased", "decreased", "spearheaded", "developed", "designed", "implemented",
+    "led", "optimized", "orchestrated", "pioneered", "revamped", "streamlined", "transformed",
+    "accelerated", "maximized", "negotiated", "secured", "delivered", "executed", "launched",
+    "built", "engineered", "programmed", "architected", "deployed", "facilitated", "mentored",
+    "presented", "published", "authored", "directed", "supervised", "coordinated", "evaluated",
+    "audited", "budgeted", "forecasted", "analyzed", "researched", "formulated", "conceived"
+  ],
+  "weakVerbs": [
+    "helped", "assisted", "worked", "did", "made", "was responsible for", "handled", "participated in",
+    "contributed to", "involved in", "duties included"
+  ],
+  "industryKeywords": {
+    "software_engineering": [
+      "react", "node.js", "python", "java", "sql", "nosql", "aws", "docker", "kubernetes", "ci/cd",
+      "rest api", "graphql", "agile", "scrum", "git", "javascript", "typescript", "c++", "c#", "azure", "gcp"
+    ],
+    "marketing": [
+      "seo", "sem", "content marketing", "social media", "google analytics", "hubspot", "copywriting",
+      "campaign management", "email marketing", "b2b", "b2c", "lead generation", "crm", "brand management"
+    ],
+    "data_science": [
+      "python", "r", "machine learning", "deep learning", "nlp", "computer vision", "pandas", "numpy",
+      "scikit-learn", "tensorflow", "pytorch", "tableau", "power bi", "sql", "statistics", "data visualization"
+    ]
+  }
+}

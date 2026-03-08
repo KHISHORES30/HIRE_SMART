@@ -1,10 +1,7 @@
 import React from 'react';
 import { Target, Menu, X } from 'lucide-react';
-import { useState } from 'react';
 
 export default function Navbar() {
-    const [isOpen, setIsOpen] = useState(false);
-
     return (
         <nav className="navbar" style={{
             position: 'fixed',

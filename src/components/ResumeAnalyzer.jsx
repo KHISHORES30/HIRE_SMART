@@ -2,6 +2,9 @@ import React, { useState, useRef, useEffect } from 'react';
 import { FileText, Briefcase, BarChart2, CheckCircle, XCircle, Upload, File } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
 import mammoth from 'mammoth';
+import SectionFeedback from './SectionFeedback';
+import { parseResumeSections } from '../utils/resumeParser';
+import { analyzeResumeContent, suggestIndustryKeywords } from '../utils/analysisEngine';
 
 // pdf.js setup
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
@@ -165,6 +168,14 @@ export default function ResumeAnalyzer() {
       const rawResumeExperience = extractYearsOfExperience(resumeText);
       const jdExperience = extractYearsOfExperience(jobDescription);
 
+      const sections = parseResumeSections(resumeText);
+      const detailedFeedback = analyzeResumeContent(sections);
+
+      let suggestedIndustryKeywords = [];
+      if (requiredSkills.length < 10) {
+        suggestedIndustryKeywords = suggestIndustryKeywords(resumeText);
+      }
+
       let baseKeywordScore = requiredSkills.length > 0
         ? (matches.length / requiredSkills.length) * 100
         : 0;
@@ -181,7 +192,9 @@ export default function ResumeAnalyzer() {
         matches,
         missing,
         totalRequired: requiredSkills.length,
-        experience: rawResumeExperience
+        experience: rawResumeExperience,
+        detailedFeedback,
+        suggestedIndustryKeywords
       });
 
       setIsAnalyzing(false);
@@ -370,6 +383,8 @@ export default function ResumeAnalyzer() {
               </div>
             </div>
           </div>
+
+          <SectionFeedback feedback={analysis.detailedFeedback} industryKeywords={analysis.suggestedIndustryKeywords} />
         </div>
       )}
     </div>
