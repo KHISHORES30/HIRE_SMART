@@ -27,7 +27,7 @@ export default function Hero() {
                 animation: 'slideUp 0.8s ease'
             }}>
                 <Star size={16} fill="#F59E0B" color="#F59E0B" />
-                #1 Resume & ATS Analyzer
+                Resume & ATS Analyzer
             </div>
 
             <h1 style={{

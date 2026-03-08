@@ -15,7 +15,7 @@ export default function Footer() {
                             <span style={{ fontSize: '1.25rem', fontWeight: '800' }}>Hire<span style={{ color: 'var(--primary)' }}>Smart</span></span>
                         </div>
                         <p style={{ color: 'rgba(255,255,255,0.7)', maxWidth: '300px', marginBottom: '1.5rem' }}>
-                            The #1 AI-powered Applicant Tracking System parser and resume matcher designed for modern job seekers.
+                            Applicant Tracking System parser and resume matcher designed for modern job seekers.
                         </p>
                         <div style={{ display: 'flex', gap: '1rem' }}>
                             <a href="#" style={{ color: 'rgba(255,255,255,0.7)', transition: 'color 0.2s' }}><Twitter size={20} /></a>
