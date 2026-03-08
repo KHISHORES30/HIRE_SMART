@@ -5,7 +5,15 @@ import mammoth from 'mammoth';
 import SectionFeedback from './SectionFeedback';
 import { parseResumeSections } from '../utils/resumeParser';
 import { analyzeResumeContent, suggestIndustryKeywords } from '../utils/analysisEngine';
+import { calculateDetailedStats } from '../utils/statsEngine';
+import StatCard from './StatCard';
+import { BookOpen, Puzzle } from 'lucide-react';
+import dictionaries from '../data/dictionaries.json';
 
+const allDictionarySkills = new Set([
+  ...dictionaries.softSkills.map(s => s.toLowerCase()),
+  ...Object.values(dictionaries.industryKeywords).flat().map(s => s.toLowerCase())
+]);
 // pdf.js setup
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.mjs',
@@ -18,19 +26,39 @@ const STOP_WORDS = new Set([
 
 function extractKeywords(text) {
   if (!text) return [];
-  const words = text.toLowerCase().match(/[a-z0-9+#-]+/g) || [];
 
+  // Clean text and extract valid words
+  const words = text.toLowerCase().match(/[a-z0-9+#-]+/g) || [];
   const keywordCounts = {};
 
-  words.forEach(word => {
+  // 1. Generate 1-grams (single words)
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
     if (word.length > 2 && !/^\d+$/.test(word) && !STOP_WORDS.has(word)) {
       keywordCounts[word] = (keywordCounts[word] || 0) + 1;
+    }
+  }
+
+  // 2. Generate 2-grams (bigrams) to capture phrases like "machine learning", "node js"
+  for (let i = 0; i < words.length - 1; i++) {
+    const w1 = words[i];
+    const w2 = words[i + 1];
+    if (!STOP_WORDS.has(w1) && !STOP_WORDS.has(w2) && w1.length > 2 && w2.length > 2) {
+      const bigram = `${w1} ${w2}`;
+      keywordCounts[bigram] = (keywordCounts[bigram] || 0) + 1;
+    }
+  }
+
+  // 3. Boost skills that exist in our dictionaries to ensure they aren't chopped off by the Top 30 slice
+  Object.keys(keywordCounts).forEach(keyword => {
+    if (allDictionarySkills.has(keyword)) {
+      keywordCounts[keyword] += 100; // Artificial massive boost
     }
   });
 
   const sortedKeywords = Object.entries(keywordCounts)
     .sort((a, b) => b[1] - a[1])
-    .slice(0, 25)
+    .slice(0, 30) // Top 30 keywords
     .map(entry => entry[0]);
 
   return sortedKeywords;
@@ -40,29 +68,62 @@ function extractYearsOfExperience(text) {
   if (!text) return 0;
 
   let maxYears = 0;
+  const currentYear = new Date().getFullYear();
 
-  // Look for common patterns indicating experience
-  const regex1 = /(\d+)(?:\s*\+|(?:\s*(?:to|-)\s*\d+))?\s*(?:years?|yrs?)(?:\s+of)?\s+(?:professional\s+)?experience/gi;
-  const regex2 = /experience(?:\s*:|\s*-|\s+of)?\s*(\d+)/gi;
-  const regex3 = /(\d+)(?:\s*\+)?\s*(?:years?|yrs?)(?:\s+of)?\s+(?:work\s+)?experience/gi;
+  // Strategy 1: Explicit statements like "5+ years of experience" or "five years experience"
+  const numberWords = {
+    'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5,
+    'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10,
+    'eleven': 11, 'twelve': 12, 'thirteen': 13, 'fourteen': 14, 'fifteen': 15,
+    'sixteen': 16, 'seventeen': 17, 'eighteen': 18, 'nineteen': 19, 'twenty': 20
+  };
+
+  const numberPattern = `(?:\\d+|${Object.keys(numberWords).join('|')})`;
+
+  // "5 years of experience", "5+ years experience", "five years in..."
+  const regex1 = new RegExp(`\\b(${numberPattern})\\+?\\s*(?:years?|yrs?)\\b(?:[^.]{0,40})\\bexperience\\b`, 'gi');
+  // "experience of 5 years", "experience: 5 years"
+  const regex2 = new RegExp(`\\bexperience\\b(?:[^.]{0,40})\\b(${numberPattern})\\+?\\s*(?:years?|yrs?)\\b`, 'gi');
 
   const processMatch = (val) => {
-    const years = parseInt(val, 10);
-    if (!isNaN(years) && years > maxYears && years < 60) {
-      maxYears = years; // 60 is arbitrary valid work lifespan limit
+    let years = parseInt(val, 10);
+    if (isNaN(years)) years = numberWords[val.toLowerCase()];
+    if (years !== undefined && !isNaN(years) && years > maxYears && years < 60) {
+      maxYears = years;
     }
   };
 
-  const runRegex = (regex) => {
-    let match;
-    while ((match = regex.exec(text)) !== null) {
-      processMatch(match[1]);
-    }
-  };
+  let match;
+  while ((match = regex1.exec(text)) !== null) processMatch(match[1]);
+  while ((match = regex2.exec(text)) !== null) processMatch(match[1]);
 
-  runRegex(regex1);
-  runRegex(regex2);
-  runRegex(regex3);
+  // Strategy 2: Detect year ranges from work history (e.g., "2018 - 2023" or "2019 – Present")
+  // Calculate total span from earliest start year to latest end year
+  const yearRangeRegex = /\b(20\d{2}|19\d{2})\s*[-–—to]+\s*(20\d{2}|19\d{2}|present|current|now)\b/gi;
+  let earliestStart = Infinity;
+  let latestEnd = 0;
+  let foundDateRange = false;
+
+  while ((match = yearRangeRegex.exec(text)) !== null) {
+    const startYear = parseInt(match[1], 10);
+    const endStr = match[2].toLowerCase();
+    const endYear = (endStr === 'present' || endStr === 'current' || endStr === 'now')
+      ? currentYear
+      : parseInt(match[2], 10);
+
+    if (!isNaN(startYear) && !isNaN(endYear) && startYear >= 1970 && startYear <= currentYear) {
+      if (startYear < earliestStart) earliestStart = startYear;
+      if (endYear > latestEnd) latestEnd = endYear;
+      foundDateRange = true;
+    }
+  }
+
+  if (foundDateRange && latestEnd > earliestStart) {
+    const totalSpan = latestEnd - earliestStart;
+    if (totalSpan > maxYears && totalSpan < 60) {
+      maxYears = totalSpan;
+    }
+  }
 
   return maxYears;
 }
@@ -156,9 +217,15 @@ export default function ResumeAnalyzer() {
 
       let matches = [];
       let missing = [];
+      const resumeTextLower = resumeText.toLowerCase();
 
       requiredSkills.forEach(skill => {
-        if (resumeWords.has(skill) || resumeText.toLowerCase().includes(skill)) {
+        // Use word boundary regex to prevent "Java" matching "JavaScript"
+        // Escape special characters in skill (like C++ or Node.js)
+        const escapedSkill = skill.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const regex = new RegExp(`\\b${escapedSkill}\\b`, 'i');
+
+        if (resumeWords.has(skill) || regex.test(resumeTextLower)) {
           matches.push(skill);
         } else {
           missing.push(skill);
@@ -187,6 +254,9 @@ export default function ResumeAnalyzer() {
         atsScore = (baseKeywordScore * 0.7) + (experienceRatio * 100 * 0.3);
       }
 
+      // Calculate new advanced stats
+      const advancedStats = calculateDetailedStats(resumeText, jobDescription, matches, missing, sections);
+
       setAnalysis({
         score: Math.round(atsScore),
         matches,
@@ -194,7 +264,8 @@ export default function ResumeAnalyzer() {
         totalRequired: requiredSkills.length,
         experience: rawResumeExperience,
         detailedFeedback,
-        suggestedIndustryKeywords
+        suggestedIndustryKeywords,
+        advancedStats
       });
 
       setIsAnalyzing(false);
@@ -305,80 +376,139 @@ export default function ResumeAnalyzer() {
       )}
 
       {analysis && (
-        <div className="card animate-slide-up" style={{ marginTop: '2rem', maxWidth: '800px', margin: '0 auto' }}>
-          <h2 style={{ textAlign: 'center', marginBottom: '2rem' }}>Analysis Results</h2>
+        <div className="card animate-slide-up" style={{ marginTop: '2rem', maxWidth: '1000px', margin: '0 auto', padding: '2.5rem' }}>
+          <div style={{ textAlign: 'center', marginBottom: '2.5rem' }}>
+            <h2 style={{ fontSize: '2rem', color: 'var(--text-main)', marginBottom: '0.5rem' }}>Your Analysis Report</h2>
+            <p style={{ color: 'var(--text-muted)' }}>Here is a detailed breakdown of how your resume ranks against the job description.</p>
+          </div>
 
-          <div className="grid-2" style={{ alignItems: 'center' }}>
-            <div style={{ textAlign: 'center' }}>
-              <svg viewBox="0 0 36 36" className="circular-chart">
+          {/* Top Row: Hero Stats */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(250px, 1fr) 2fr', gap: '2rem', alignItems: 'stretch', marginBottom: '2.5rem' }}>
+            {/* ATS Score Circle */}
+            <div style={{
+              textAlign: 'center',
+              padding: '2rem',
+              backgroundColor: '#F9FAFB',
+              borderRadius: '16px',
+              border: '1px solid var(--border)',
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'center',
+              alignItems: 'center'
+            }}>
+              <svg viewBox="0 0 36 36" className="circular-chart" style={{ maxWidth: '160px', margin: '0 auto' }}>
                 <path className="circle-bg"
-                  d="M18 2.0845
-                    a 15.9155 15.9155 0 0 1 0 31.831
-                    a 15.9155 15.9155 0 0 1 0 -31.831"
+                  d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                 />
                 <path className="circle"
                   strokeDasharray={`${analysis.score}, 100`}
                   stroke={analysis.score >= 70 ? 'var(--success)' : analysis.score >= 40 ? 'var(--warning)' : 'var(--error)'}
-                  d="M18 2.0845
-                    a 15.9155 15.9155 0 0 1 0 31.831
-                    a 15.9155 15.9155 0 0 1 0 -31.831"
+                  d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                 />
                 <text x="18" y="20.35" className="percentage">{analysis.score}%</text>
               </svg>
-              <h3 style={{ marginTop: '1rem', color: 'var(--text-main)' }}>Match Score</h3>
-              <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+              <h3 style={{ marginTop: '1.5rem', color: 'var(--text-main)', fontSize: '1.25rem' }}>Match Score</h3>
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: '0.5rem 0 0 0', maxWidth: '200px' }}>
                 Based on {analysis.totalRequired} top keywords extracted from the job description.
               </p>
+            </div>
 
-              <div style={{ marginTop: '2rem', padding: '1.5rem 1rem', backgroundColor: '#F9FAFB', borderRadius: '12px', border: '1px solid var(--border)', display: 'inline-block', minWidth: '80%' }}>
-                <h4 style={{ color: 'var(--text-main)', marginBottom: '0.5rem', fontSize: '0.95rem', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Estimated Experience</h4>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.75rem' }}>
-                  <Briefcase color="var(--primary)" size={28} />
-                  <span style={{ fontSize: '2.5rem', fontWeight: 'bold', color: 'var(--text-main)', lineHeight: '1' }}>
-                    {analysis.experience}
-                  </span>
-                  <span style={{ fontSize: '1.1rem', color: 'var(--text-muted)', fontWeight: '500', alignSelf: 'flex-end', paddingBottom: '4px' }}>
-                    {analysis.experience === 1 ? 'year' : 'years'}
-                  </span>
+            {/* Stat Cards Grid */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', alignContent: 'center' }}>
+              <StatCard
+                title="Est. Experience"
+                value={analysis.experience}
+                subtitle={extractYearsOfExperience(jobDescription) > 0 ? `Required: ${extractYearsOfExperience(jobDescription)} yrs` : 'Detected from text'}
+                icon={Briefcase}
+                color="#8B5CF6"
+              />
+              <StatCard
+                title="Word Count"
+                value={analysis.advancedStats.wordCount}
+                subtitle={analysis.advancedStats.wordCount < 300 ? 'A bit short' : analysis.advancedStats.wordCount > 1000 ? 'A bit long' : 'Optimal length'}
+                icon={FileText}
+                color="#3B82F6"
+              />
+              <StatCard
+                title="Vocabulary Richness"
+                value={analysis.advancedStats.vocabularyRichness}
+                subtitle="Unique words measured"
+                icon={BookOpen}
+                color="#10B981"
+                isGauge={true}
+              />
+              <StatCard
+                title="Format Health"
+                value={analysis.advancedStats.formatHealth}
+                subtitle="Based on standard sections"
+                icon={Puzzle}
+                color="#F59E0B"
+                isGauge={true}
+              />
+            </div>
+          </div>
+
+          {/* Middle Row: Keyword & Skill Breakdown */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2rem', marginBottom: '2.5rem' }}>
+
+            {/* Left Column: Match Breakdown Bars */}
+            <div style={{ padding: '2rem', backgroundColor: '#ffffff', borderRadius: '16px', border: '1px solid var(--border)', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)' }}>
+              <h3 style={{ marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '1.25rem' }}>
+                <BarChart2 size={22} color="var(--primary)" /> Skill Breakdown Requirement
+              </h3>
+
+              <div style={{ marginBottom: '1.5rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+                  <span style={{ fontWeight: '500', color: 'var(--text-main)' }}>Hard Skills Match</span>
+                  <span style={{ fontWeight: '600', color: '#3B82F6' }}>{analysis.advancedStats.hardSkillsMatchRate}%</span>
                 </div>
-                {extractYearsOfExperience(jobDescription) > 0 && (
-                  <div style={{ marginTop: '0.5rem', textAlign: 'center', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-                    (Required: {extractYearsOfExperience(jobDescription)}{extractYearsOfExperience(jobDescription) === 1 ? ' year' : ' years'})
-                  </div>
-                )}
+                <div style={{ width: '100%', backgroundColor: '#E5E7EB', borderRadius: '99px', height: '10px', overflow: 'hidden' }}>
+                  <div style={{ height: '100%', backgroundColor: '#3B82F6', width: `${analysis.advancedStats.hardSkillsMatchRate}%`, transition: 'width 1s ease-in-out' }}></div>
+                </div>
+              </div>
+
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+                  <span style={{ fontWeight: '500', color: 'var(--text-main)' }}>Soft Skills Match</span>
+                  <span style={{ fontWeight: '600', color: '#10B981' }}>{analysis.advancedStats.softSkillsMatchRate}%</span>
+                </div>
+                <div style={{ width: '100%', backgroundColor: '#E5E7EB', borderRadius: '99px', height: '10px', overflow: 'hidden' }}>
+                  <div style={{ height: '100%', backgroundColor: '#10B981', width: `${analysis.advancedStats.softSkillsMatchRate}%`, transition: 'width 1s ease-in-out' }}></div>
+                </div>
               </div>
             </div>
 
-            <div>
-              <div style={{ marginBottom: '1.5rem' }}>
-                <h4 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
-                  <CheckCircle size={18} color="var(--success)" />
+            {/* Right Column: Keyword Pills */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+              <div>
+                <h4 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem', fontSize: '1.1rem' }}>
+                  <CheckCircle size={20} color="var(--success)" />
                   Matched Keywords ({analysis.matches.length})
                 </h4>
                 {analysis.matches.length > 0 ? (
-                  <div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                     {analysis.matches.map(word => (
                       <span key={word} className="tag match">{word}</span>
                     ))}
                   </div>
                 ) : (
-                  <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>No direct matches found.</p>
+                  <p style={{ color: 'var(--text-muted)', fontSize: '0.95rem' }}>No direct matches found.</p>
                 )}
               </div>
 
               <div>
-                <h4 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
-                  <XCircle size={18} color="var(--error)" />
+                <h4 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem', fontSize: '1.1rem' }}>
+                  <XCircle size={20} color="var(--error)" />
                   Missing Keywords ({analysis.missing.length})
                 </h4>
                 {analysis.missing.length > 0 ? (
-                  <div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                     {analysis.missing.map(word => (
                       <span key={word} className="tag missing">{word}</span>
                     ))}
                   </div>
                 ) : (
-                  <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Great job! You matched all top keywords.</p>
+                  <p style={{ color: 'var(--text-muted)', fontSize: '0.95rem' }}>Great job! You matched all top keywords.</p>
                 )}
               </div>
             </div>
